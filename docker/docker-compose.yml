@@ -1,0 +1,88 @@
+name: clickgame
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: clickgame-postgres
+    networks:
+      - clickgame-network
+    environment:
+      POSTGRES_USER: clickgame
+      POSTGRES_PASSWORD: clickgame
+      POSTGRES_DB: clickgame
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ../database/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clickgame"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: clickgame-redis
+    networks:
+      - clickgame-network
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  backend:
+    image: clickgame-backend:latest
+    build:
+      context: ../backend
+      dockerfile: ../docker/Dockerfile.backend
+    container_name: clickgame-backend
+    networks:
+      - clickgame-network
+    environment:
+      PORT: 8080
+      DATABASE_URL: postgres://clickgame:clickgame@postgres:5432/clickgame?sslmode=disable
+      REDIS_ADDR: redis:6379
+      JWT_SECRET: dev-secret-change-in-production
+      FRONTEND_ORIGIN: http://localhost:3000
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    image: clickgame-frontend:latest
+    build:
+      context: ../frontend
+      dockerfile: ../docker/Dockerfile.frontend
+    container_name: clickgame-frontend
+    networks:
+      - clickgame-network
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8080
+      NEXT_PUBLIC_WS_URL: ws://localhost:8080
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    name: clickgame-postgres-data
+  redis_data:
+    name: clickgame-redis-data
+
+networks:
+  clickgame-network:
+    name: clickgame-network
+    driver: bridge
